@@ -7,8 +7,5 @@ SERVER_WAIT_TIME = 4.5
 
 GREETING_WORDS = 'Greeting from itchatmp!'
 
-try:
-    import itchatmphttp
-    COROUTINE = True
-except ImportError:
-    COROUTINE = False
+# Always use async/await with Tornado 6.x+
+COROUTINE = True

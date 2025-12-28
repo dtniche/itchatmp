@@ -1,14 +1,14 @@
 import time, copy
 import threading, logging
 import traceback
+import asyncio
 
 import tornado
-from tornado import gen
 from tornado.web import RequestHandler
-from tornado.wsgi import WSGIAdapter
-from concurrent.futures import ThreadPoolExecutor
+from tornado.wsgi import WSGIContainer
+from tornado.httpserver import HTTPServer
 
-from itchatmp.config import SERVER_WAIT_TIME, COROUTINE
+from itchatmp.config import SERVER_WAIT_TIME
 from itchatmp.content import (NORMAL, COMPATIBLE, SAFE,
     TEXT, INCOME_MSG, OUTCOME_MSG)
 from itchatmp.views import (
@@ -36,54 +36,31 @@ def construct_get_post_fn(core):
             return 'Greeting from itchatmp!'
         else:
             return verify_echostr(core, handler) or 'Greeting from itchatmp!'
-    def sync_post_fn(handler):
+    async def post_fn(handler):
         if core.filterRequest and not core.filter_request(handler.request):
             logger.debug('A request from unknown ip is filtered')
             return None, None
         else:
             msgDict = deconstruct_msg(handler.request.body)
-            isActualEncrypt = 'Encrypt' in msgDict
             tns = get_tns(core, handler)
+            isActualEncrypt = 'Encrypt' in msgDict
             msgDict = verify_message(core, handler, tns, msgDict)
             if not msgDict:
                 logger.debug('Ignore a request because verify failed')
+                return None, None
+            reply_fn = get_reply_fn(core, msgDict['MsgType'])
+            if reply_fn is None:
+                return None, None
+            try:
+                reply = await reply_fn(copy.deepcopy(msgDict))
+            except Exception as e:
+                logger.warning(traceback.format_exc())
+                return None, None
             else:
-                reply_fn = get_reply_fn(core, msgDict['MsgType'])
-                if reply_fn is None:
-                    return None, None
-                try:
-                    reply = reply_fn(copy.deepcopy(msgDict))
-                except Exception as e:
-                    logger.warning(traceback.format_exc())
-                else: # if nothing goes wrong
-                    if reply:
-                        return verify_reply(core, tns, reply, msgDict, isActualEncrypt)
+                if reply:
+                    return await verify_reply(core, tns, reply, msgDict, isActualEncrypt)
         return None, None
-    @gen.coroutine
-    def coroutine_post_fn(handler):
-        if core.filterRequest and not core.filter_request(handler.request):
-            logger.debug('A request from unknown ip is filtered')
-        else:
-            msgDict = deconstruct_msg(handler.request.body)
-            tns = get_tns(core, handler)
-            isActualEncrypt = 'Encrypt' in msgDict
-            msgDict = verify_message(core, handler, tns, msgDict)
-            if not msgDict:
-                logger.debug('Ignore a request because verify failed')
-            else:
-                reply_fn = get_reply_fn(core, msgDict['MsgType'])
-                if reply_fn is None:
-                    raise gen.Return((None, None))
-                try:
-                    reply = yield reply_fn(copy.deepcopy(msgDict))
-                except Exception as e:
-                    logger.warning(traceback.format_exc())
-                else: # if nothing goes wrong
-                    if reply:
-                        r = yield verify_reply(core, tns, reply, msgDict, isActualEncrypt)
-                        raise gen.Return(r)
-        raise gen.Return((None, None))
-    return get_fn, coroutine_post_fn if COROUTINE else sync_post_fn
+    return get_fn, post_fn
 
 def get_tns(core, handler):
     if handler.get_argument('msg_signature', ''):
@@ -128,54 +105,29 @@ def verify_message(core, handler, tns, msgDict):
         msgDict = {}
     return msgDict
 
-if COROUTINE:
-    @gen.coroutine
-    def verify_reply(core, tns, reply, msgDict, isActualEncrypt):
-        reply = reply_msg_format(reply)
-        if reply:
-            if reply.get('MsgType') in OUTCOME_MSG:
-                reply['ToUserName'] = msgDict['FromUserName']
-                reply['FromUserName'] = msgDict['ToUserName']
-                if 'FileDir' in reply and reply['MsgType'] != TEXT:
-                    r = yield core.upload(reply['MsgType'], reply['FileDir'])
-                    if not r:
-                        logger.warning(r)
-                        raise gen.Return((None, None))
-                    else:
-                        reply['MediaId'] = r['media_id']
-                if core.config.encryptMode == SAFE and isActualEncrypt:
-                    raise gen.Return((encrypt_msg(*(tns +
-                        [core.config, reply])), reply))
+async def verify_reply(core, tns, reply, msgDict, isActualEncrypt):
+    reply = reply_msg_format(reply)
+    if reply:
+        if reply.get('MsgType') in OUTCOME_MSG:
+            reply['ToUserName'] = msgDict['FromUserName']
+            reply['FromUserName'] = msgDict['ToUserName']
+            if 'FileDir' in reply and reply['MsgType'] != TEXT:
+                r = await core.upload(reply['MsgType'], reply['FileDir'])
+                if not r:
+                    logger.warning(r)
+                    return None, None
                 else:
-                    raise gen.Return((construct_msg(reply), reply))
+                    reply['MediaId'] = r['media_id']
+            if core.config.encryptMode == SAFE and isActualEncrypt:
+                return encrypt_msg(*(tns +
+                    [core.config, reply])), reply
             else:
-                logger.warning('Reply is invalid: unknown MsgType')
+                return construct_msg(reply), reply
         else:
-            logger.warning('Reply is invalid: %s' % reply.get('errmsg'))
-        raise gen.Return((None, None))
-else:
-    def verify_reply(core, tns, reply, msgDict, isActualEncrypt):
-        reply = reply_msg_format(reply)
-        if reply:
-            if reply.get('MsgType') in OUTCOME_MSG:
-                reply['ToUserName'] = msgDict['FromUserName']
-                reply['FromUserName'] = msgDict['ToUserName']
-                if 'FileDir' in reply and reply['MsgType'] != TEXT:
-                    r = core.upload(reply['MsgType'], reply['FileDir'])
-                    if not r:
-                        logger.warning(r); return None, None
-                    else:
-                        reply['MediaId'] = r['media_id']
-                if core.config.encryptMode == SAFE and isActualEncrypt:
-                    return encrypt_msg(*(tns +
-                        [core.config, reply])), reply
-                else:
-                    return construct_msg(reply), reply
-            else:
-                logger.warning('Reply is invalid: unknown MsgType')
-        else:
-            logger.warning('Reply is invalid: %s' % reply.get('errmsg'))
-        return None, None
+            logger.warning('Reply is invalid: unknown MsgType')
+    else:
+        logger.warning('Reply is invalid: %s' % reply.get('errmsg'))
+    return None, None
 
 def construct_handler(core, isWsgi):
     get_fn, post_fn = construct_get_post_fn(core)
@@ -188,55 +140,33 @@ def construct_handler(core, isWsgi):
             self.finish(get_fn(self))
     if isWsgi:
         class MainHandler(BaseHandler):
-            def post(self):
-                r, rawReply = post_fn(self)
-                if self.closed: # server has stopped waiting
+            async def post(self):
+                r, rawReply = await post_fn(self)
+                if self.closed:
                     if rawReply:
-                        r = core.send(rawReply, rawReply.get('ToUserName', ''))
+                        r = await core.send(rawReply, rawReply.get('ToUserName', ''))
                         if not r:
                             logger.warning('Reply error: %s' % r.get('errmsg', ''))
                 else:
                     self.finish(r)
     else:
         ioLoop = core.ioLoop
-        if COROUTINE:
-            class MainHandler(BaseHandler):
-                @tornado.gen.coroutine
-                def post(self):
-                    def time_out_callback():
-                        self.finish()
-                        self.closed = True
-                    timeoutHandler = ioLoop.call_later(SERVER_WAIT_TIME,
-                        time_out_callback)
-                    r, rawReply = yield post_fn(self)
-                    ioLoop.remove_timeout(timeoutHandler)
-                    if self.closed:
-                        if rawReply:
-                            r = yield core.send(rawReply, rawReply.get('ToUserName', ''))
-                            if not r:
-                                logger.warning('Reply error: %s' % r.get('errmsg', ''))
-                    else:
-                        self.finish(r)
-        else:
-            threadPool = ThreadPoolExecutor(core.threadPoolNumber)
-            class MainHandler(BaseHandler):
-                @tornado.gen.coroutine
-                def post(self):
-                    def time_out_callback():
-                        self.finish()
-                        self.closed = True
-                    timeoutHandler = ioLoop.call_later(SERVER_WAIT_TIME,
-                        time_out_callback)
-                    r, rawReply = yield threadPool.submit(post_fn, self)
-                    ioLoop.remove_timeout(timeoutHandler)
-                    if self.closed:
-                        if rawReply:
-                            r = yield threadPool.submit(core.send,
-                                (rawReply, rawReply.get('ToUserName', '')))
-                            if not r:
-                                logger.warning('Reply error: %s' % r.get('errmsg', ''))
-                    else:
-                        self.finish(r)
+        class MainHandler(BaseHandler):
+            async def post(self):
+                def time_out_callback():
+                    self.finish()
+                    self.closed = True
+                timeoutHandler = ioLoop.call_later(SERVER_WAIT_TIME,
+                    time_out_callback)
+                r, rawReply = await post_fn(self)
+                ioLoop.remove_timeout(timeoutHandler)
+                if self.closed:
+                    if rawReply:
+                        r = await core.send(rawReply, rawReply.get('ToUserName', ''))
+                        if not r:
+                            logger.warning('Reply error: %s' % r.get('errmsg', ''))
+                else:
+                    self.finish(r)
     return MainHandler
 
 def update_config(self, config=None, atStorage=None, userStorage=None,
@@ -258,7 +188,8 @@ def run(self, isWsgi=False, debug=True, port=80):
     logger.info('itchatmp started!%s' % (
         ' press Ctrl+C to exit.' if debug else ''))
     if isWsgi:
-        return WSGIAdapter(app)
+        # Return WSGI container for use with WSGI servers
+        return WSGIContainer(app)
     else:
         port = int(port)
         env_test(port)
@@ -275,8 +206,6 @@ def msg_register(self, msgType):
      * register twice will override the older one
     '''
     def _msg_register(fn):
-        if COROUTINE:
-            fn = gen.coroutine(fn)
         msgTypeList = msgType if isinstance(msgType, list) else [msgType]
         for t in msgTypeList:
             if t in INCOME_MSG:

@@ -1,9 +1,9 @@
 import logging, io
+import asyncio
 
-from tornado import gen
 from ..requests import requests
 from itchatmp.utils import retry, encode_send_dict
-from itchatmp.config import SERVER_URL, COROUTINE
+from itchatmp.config import SERVER_URL
 from itchatmp.returnvalues import ReturnValue
 
 logger = logging.getLogger('itchatmp')
@@ -53,35 +53,18 @@ def create_qrcode(sceneData, expire=2592000, accessToken=None):
     r._wrap_result = _wrap_result
     return r
 
-def download_qrcode(ticket):
-    if COROUTINE:
-        @gen.coroutine
-        def _download_qrcode(ticket):
-            params = {'ticket': ticket}
-            r = yield requests.get('https://mp.weixin.qq.com/cgi-bin/showqrcode',
-                params=params, stream=True)
-            if 'application/json' in r.headers['Content-Type']:
-                r = ReturnValue(r.json())
-            else:
-                tempStorage = io.BytesIO()
-                for block in r.iter_content(1024):
-                    tempStorage.write(block)
-                r = ReturnValue({'File': tempStorage, 'errcode': 0})
-            raise gen.Return(r)
+async def download_qrcode(ticket):
+    params = {'ticket': ticket}
+    r = await requests.get('https://mp.weixin.qq.com/cgi-bin/showqrcode',
+        params=params, stream=True)
+    if 'application/json' in r.headers['Content-Type']:
+        r = ReturnValue(r.json())
     else:
-        def _download_qrcode(ticket):
-            params = {'ticket': ticket}
-            r = requests.get('https://mp.weixin.qq.com/cgi-bin/showqrcode',
-                params=params, stream=True)
-            if 'application/json' in r.headers['Content-Type']:
-                r = ReturnValue(r.json())
-            else:
-                tempStorage = io.BytesIO()
-                for block in r.iter_content(1024):
-                    tempStorage.write(block)
-                r = ReturnValue({'File': tempStorage, 'errcode': 0})
-            return r
-    return _download_qrcode()
+        tempStorage = io.BytesIO()
+        async for block in r.content.iter_async(1024):
+            tempStorage.write(block)
+        r = ReturnValue({'File': tempStorage, 'errcode': 0})
+    return r
 
 def long_url_to_short(url, accessToken=None):
     data = {'action': 'long2short', 'long_url': url}

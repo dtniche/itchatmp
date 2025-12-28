@@ -1,12 +1,12 @@
 # itchatmp
 
-![py27][py27] ![py35][py35] [English version][english-version]
+![py35][py35] [English version][english-version]
 
 itchatmp是一个开源的微信公众号、企业号接口，使用python调用微信公众号从未如此简单。
 
 基于tornado框架，轻松满足效率需求。支持普通使用、nginx反向代理与wsgi。
 
-同样的命令，支持同步与协程调用，适合各层次开发者使用。
+使用 async/await 协程语法，支持高并发。
 
 与个人号接口[itchat][itchat]共享类似的操作方式，学习一次掌握两个工具。
 
@@ -61,19 +61,13 @@ itchatmp.run()
 
 ### 协程使用
 
-如果你需要使用协程版本的itchatmp，你需要另外安装一个组件：
+itchatmp 使用 Python 原生 async/await 语法，所有方法均为异步协程。
 
-```python
-pip install itchatmphttp
-```
-
-这样，你的itchatmp就变成协程版本了。同样，删除以后就变回了线程池版本。
-
-例如回复信息的操作，协程也只需要这样写：
+例如回复信息的操作：
 
 ```python
 import itchatmp
-from tornado import gen
+import asyncio
 
 itchatmp.update_config(itchatmp.WechatConfig(
     token='yourToken',
@@ -81,18 +75,16 @@ itchatmp.update_config(itchatmp.WechatConfig(
     appSecret = 'yourAppSecret'))
 
 @itchatmp.msg_register(itchatmp.content.TEXT)
-def text_reply(msg):
-    yield gen.sleep(3)
-    r = yield itchatmp.send('First message', msg['FromUserName'])
+async def text_reply(msg):
+    await asyncio.sleep(3)
+    r = await itchatmp.send('First message', msg['FromUserName'])
     print('First message sent: %s' % r)
-    yield gen.sleep(3)
-    r = yield itchatmp.send('First message', msg['FromUserName'])
+    await asyncio.sleep(3)
+    r = await itchatmp.send('First message', msg['FromUserName'])
     print('Second message sent: %s' % r)
 
 itchatmp.run()
 ```
-
-itchatmp里面所有的方法都变成了协程方法，如果你不熟悉协程**建议不要使用**，线程池也足够满足普通需求。
 
 如果你问出类似为什么`time.sleep`阻塞了协程的问题，我会很困扰的。
 
@@ -112,7 +104,6 @@ app = itchatmp.run(isWsgi=True)
 
 当然也可以加入我们新建的QQ群讨论：438747166
 
-[py27]: https://img.shields.io/badge/python-2.7-ff69b4.svg
 [py35]: https://img.shields.io/badge/python-3.5-red.svg
 [english-version]: https://github.com/littlecodersh/itchatmp/blob/master/README_EN.md
 [itchat]: https://github.com/littlecodersh/itchat

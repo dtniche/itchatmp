@@ -1,12 +1,15 @@
 #coding=utf8
-import sys, collections
-
-from tornado.gen import Future
+import sys
+try:
+    from collections.abc import MutableMapping
+except ImportError:
+    from collections import MutableMapping
+import asyncio
 
 TRANSLATE = 'Chinese'
 TRANSLATION = {}
 
-class NotDict(collections.MutableMapping):
+class NotDict(MutableMapping):
     def __init__(self, *args, **kwargs):
         self.store = dict()
         self.update(dict(*args, **kwargs))
@@ -23,11 +26,11 @@ class NotDict(collections.MutableMapping):
     def __keytransform__(self, key):
         return key
 
-class ReturnValue(NotDict, Future):
+class ReturnValue(NotDict, asyncio.Future):
     def __init__(self, returnValueDict={}):
-        # make returnvalue yieldable
+        # make returnvalue awaitable
         NotDict.__init__(self, **returnValueDict)
-        Future.__init__(self)
+        asyncio.Future.__init__(self)
         self.set_result(self)
         # init
         self._wrap_result = None

@@ -36,8 +36,13 @@ setup(
 
         'License :: OSI Approved :: MIT License',
 
-        'Programming Language :: Python :: 2',
         'Programming Language :: Python :: 3',
+        'Programming Language :: Python :: 3.5',
+        'Programming Language :: Python :: 3.6',
+        'Programming Language :: Python :: 3.7',
+        'Programming Language :: Python :: 3.8',
+        'Programming Language :: Python :: 3.9',
+        'Programming Language :: Python :: 3.10',
     ],
 
     keywords='wechat itchatmp api weixin massive platfrom',
@@ -46,7 +51,7 @@ setup(
     # simple. Or you can use find_packages().
     packages=find_packages(),
 
-    install_requires=['tornado', 'futures', 'cryptography', 'requests'], # lxml
+    install_requires=['tornado>=6.0.0', 'cryptography', 'requests'], # lxml
 
     # List additional groups of dependencies here
     extras_require={},
